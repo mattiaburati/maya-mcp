@@ -101,8 +101,9 @@ def discover(protocol=None, issues=None):
                 pass
             continue
         if protocol is not None and instance.get("protocol") != protocol:
-            issues.append(f"Maya PID {instance['pid']} runs an older bridge; "
-                          "reload maya_mcp_bridge and call stop()/start() there")
+            issues.append(f"Maya PID {instance['pid']} bridge protocol "
+                          f"{instance.get('protocol', 'unknown')} differs from server protocol "
+                          f"{protocol}. Update and restart Maya and the MCP client.")
             continue
         found.append(instance)
     return found

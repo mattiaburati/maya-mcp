@@ -146,6 +146,7 @@ class BridgeTests(unittest.TestCase):
             registration = json.loads((Path(folder) / "reg" / f"{os.getpid()}.json").read_text())
             self.assertEqual(registration["port"], port)
             self.assertEqual(registration["protocol"], bridge.PROTOCOL_VERSION)
+            self.assertEqual(registration["bridge_version"], server.__version__)
             self.assertGreaterEqual(len(registration["session"]), 32)
             with self.assertRaisesRegex(RuntimeError, "already started"):
                 bridge.start()
@@ -267,6 +268,7 @@ class BridgeTests(unittest.TestCase):
             getPanel=Mock(return_value=["modelPanel4"]), objExists=Mock(return_value=True),
             nodeType=Mock(return_value="transform"), listRelatives=Mock(return_value=["|cam|camShape"]),
             modelPanel=Mock(return_value="persp"), currentTime=Mock(return_value=1.0),
+            undoInfo=Mock(return_value=True),
             playblast=Mock(side_effect=RuntimeError("playblast failed")),
         )
         with tempfile.TemporaryDirectory() as folder, \
@@ -274,6 +276,7 @@ class BridgeTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "playblast failed"):
             bridge.capture_viewport(str(Path(folder) / "v.jpg"), panel="modelPanel4", camera="cam")
         self.assertEqual(cmds.modelPanel.call_args_list[-1].kwargs, {"edit": True, "camera": "persp"})
+        self.assertEqual(cmds.undoInfo.call_args_list[-1].kwargs, {"stateWithoutFlush": True})
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -297,7 +300,28 @@ class DiscoveryTests(unittest.TestCase):
             self.assertEqual(found, [good])
             self.assertFalse((Path(folder) / "13.json").exists())
             self.assertEqual(len(issues), 3)
-            self.assertTrue(any("older bridge" in issue for issue in issues))
+            self.assertTrue(any("bridge protocol 2 differs from server protocol 3" in issue
+                                for issue in issues))
+
+    def test_diagnostics_includes_legacy_bridges_without_exposing_credentials(self):
+        version = server.__version__
+        protocol = server.PROTOCOL_VERSION
+        current = {"pid": 10, "protocol": protocol, "bridge_version": version,
+                   "port": 50123, "session": "secret"}
+        entries = [current, {**current, "pid": 11, "bridge_version": "1.0.0"},
+                   {"pid": 12, "protocol": protocol}, {"pid": 13, "protocol": protocol - 1}]
+        with patch.object(instances, "discover", return_value=entries) as discover, \
+                patch.object(server.socket, "create_connection") as connect:
+            info = server.diagnostics()
+        connect.assert_not_called()
+        discover.assert_called_once_with(issues=[])
+        self.assertEqual(info["server_version"], version)
+        self.assertEqual(info["protocol"], protocol)
+        self.assertEqual(info["bridges"][0], {"maya_pid": 10, "bridge_version": version,
+                                             "protocol": protocol, "status": "match"})
+        self.assertEqual([item["status"] for item in info["bridges"]],
+                         ["match", "version_mismatch", "unknown_version", "protocol_mismatch"])
+        self.assertIsNone(info["bridges"][3]["bridge_version"])
 
     def test_current_process_is_alive(self):
         self.assertTrue(instances.process_alive(os.getpid()))

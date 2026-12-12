@@ -16,14 +16,17 @@ import tokenize
 import traceback
 
 import maya_mcp_instances as instances
+from maya_review import artifacts, results, scene
+from maya_review.viewport import capture_viewport
 
-PROTOCOL_VERSION = 3
+__version__ = "2.2.0"
+PROTOCOL_VERSION = 4
 MAX_MESSAGE = 16 * 1048576
 READ_TIMEOUT = 10.0
 INLINE_LIMIT = 12000
 STDOUT_LIMIT = 2000
 REPR_LIMIT = 2000
-OUTPUT_PREFIXES = ("maya-mcp-result-", "maya-mcp-stdout-")
+OUTPUT_PREFIXES = (results.PREFIX, "maya-mcp-stdout-")
 OUTPUT_MAX_AGE = 24 * 3600
 CLEANUP_INTERVAL = 3600
 # Preserve the running endpoint across importlib.reload; the listener thread
@@ -61,6 +64,7 @@ def start(port=None, security_warning=None):
         instance = {
             "pid": os.getpid(), "port": listener.getsockname()[1],
             "session": secrets.token_urlsafe(32), "protocol": PROTOCOL_VERSION,
+            "bridge_version": __version__,
         }
         instances.register(instance)
     except BaseException:
@@ -87,6 +91,7 @@ def stop():
     global _instance, _server
     if _instance is None:
         raise RuntimeError("Bridge is not started")
+    scene.stop()
     _remove_registration(_instance["pid"])
     if _server is None:
         # Started by protocol 2 (Command Port) before an importlib.reload.
@@ -176,6 +181,7 @@ def _cleanup_outputs(max_age=OUTPUT_MAX_AGE, now=None):
     global _last_cleanup
     _last_cleanup = time.monotonic()
     now = time.time() if now is None else now
+    artifacts.cleanup(max_age, now)
     removed = 0
     directory = Path(tempfile.gettempdir())
     for prefix in OUTPUT_PREFIXES:
@@ -189,7 +195,7 @@ def _cleanup_outputs(max_age=OUTPUT_MAX_AGE, now=None):
     return removed
 
 
-def execute_python(code=None, script_path=None, args=None, undo_chunk=False):
+def execute_python(code=None, script_path=None, args=None, undo_chunk=False, progress=None):
     if (code is None) == (script_path is None):
         raise ValueError("Supply exactly one of code or script_path")
     if args is not None and not isinstance(args, dict):
@@ -207,6 +213,8 @@ def execute_python(code=None, script_path=None, args=None, undo_chunk=False):
         raise ValueError("code must be a non-empty Python script")
     compiled = compile(code, filename, "exec")
     scope = {"__name__": "__main__", "__file__": filename, "args": args if args is not None else {}}
+    if progress is not None:
+        scope["progress"] = progress
     if not undo_chunk:
         exec(compiled, scope, scope)
         return scope.get("result")
@@ -218,50 +226,6 @@ def execute_python(code=None, script_path=None, args=None, undo_chunk=False):
     finally:
         cmds.undoInfo(closeChunk=True)
     return scope.get("result")
-
-
-def _camera_shape(cmds, camera):
-    if not isinstance(camera, str) or not cmds.objExists(camera):
-        raise ValueError(f"Camera does not exist: {camera!r}")
-    if cmds.nodeType(camera) == "camera":
-        return camera
-    shapes = cmds.listRelatives(camera, shapes=True, type="camera", fullPath=True) or []
-    if not shapes:
-        raise ValueError(f"Not a camera transform or shape: {camera!r}")
-    return camera
-
-
-def capture_viewport(path, panel=None, width=960, height=540, camera=None):
-    import maya.cmds as cmds
-
-    for name, value in (("width", width), ("height", height)):
-        if type(value) is not int or not 64 <= value <= 2048 or value % 4:
-            raise ValueError(f"{name} must be a multiple of 4 between 64 and 2048")
-    if panel is None:
-        panel = cmds.getPanel(withFocus=True)
-    if not isinstance(panel, str) or panel not in (cmds.getPanel(type="modelPanel") or []):
-        raise ValueError("Specify a valid model panel; query cmds.getPanel(type='modelPanel')")
-    if Path(path).exists():
-        raise FileExistsError(path)
-    previous = None
-    if camera is not None:
-        camera = _camera_shape(cmds, camera)
-        previous = cmds.modelPanel(panel, query=True, camera=True)
-        cmds.modelPanel(panel, edit=True, camera=camera)
-    try:
-        cmds.playblast(
-            completeFilename=path, format="image", compression="jpg",
-            editorPanelName=panel, frame=cmds.currentTime(query=True),
-            widthHeight=(width, height), percent=100, quality=80,
-            viewer=False, offScreen=True, showOrnaments=False,
-            throwOnError=True,
-        )
-    finally:
-        if previous is not None:
-            cmds.modelPanel(panel, edit=True, camera=previous)
-    if not Path(path).is_file():
-        raise RuntimeError("Maya did not write the requested viewport capture")
-    return None
 
 
 def _safe_repr(value):
@@ -276,11 +240,7 @@ def _encode(result):
     text = json.dumps(result, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
     if len(text) <= INLINE_LIMIT:
         return text
-    with tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", prefix=OUTPUT_PREFIXES[0], suffix=".json", delete=False,
-    ) as handle:
-        handle.write(text)
-        path = handle.name
+    path = results.spill(text)
     return json.dumps({
         "ok": result["ok"], "output_file": path, "output_chars": len(text),
         "note": "Full output stored locally. Read or summarize selected fields with execute_python.",
@@ -289,6 +249,7 @@ def _encode(result):
 
 def dispatch(payload):
     """Always return a JSON string; executes on Maya's main thread."""
+    job = None
     try:
         _require_main_thread()
         request = json.loads(payload)
@@ -306,6 +267,10 @@ def dispatch(payload):
             raise TypeError("arguments must be an object")
         functions = {"execute_python": execute_python, "capture_viewport": capture_viewport}
         operation = functions[request["operation"]]
+        if "job_dir" in arguments:
+            job = artifacts.Job(arguments.pop("job_dir"))
+            job.update("running")
+            arguments["progress"] = job.progress
         if time.monotonic() - _last_cleanup > CLEANUP_INTERVAL:
             with contextlib.suppress(Exception):
                 _cleanup_outputs()
@@ -314,6 +279,8 @@ def dispatch(payload):
         ) as output:
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
                 try:
+                    if "guard" in arguments:
+                        scene.check(arguments.pop("guard"))
                     value = operation(**arguments)
                 except BaseException as error:
                     # Return SystemExit/KeyboardInterrupt too, rather than exiting Maya.
@@ -344,7 +311,10 @@ def dispatch(payload):
                 result["stdout_truncated"] = True
             if preview:
                 result["stdout"] = preview[:STDOUT_LIMIT]
-        return _encode(result)
+        reply = _encode(result)
+        if job:
+            job.update("completed" if result["ok"] else "failed", response=json.loads(reply))
+        return reply
     except BaseException as error:
         return json.dumps({
             "ok": False, "error": f"{type(error).__name__}: {error}",
