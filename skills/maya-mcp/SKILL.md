@@ -15,4 +15,4 @@ Check `isError` and `ok`. Errors may leave partial edits. `script_completed` mea
 
 Verify by readback and targeted `capture_viewport`. Start with a range sheet, measure motion, then inspect peaks. Separate visual and numeric evidence.
 
-Load examples as needed for [queries](references/queries.md), [captures](references/capture.md) or [analysis](references/analysis.md).
+Load examples as needed for [queries](references/queries.md), [captures](references/capture.md), [analysis](references/analysis.md) or [posing](references/posing.md).

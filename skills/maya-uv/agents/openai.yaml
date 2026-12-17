@@ -1,0 +1,4 @@
+interface:
+  display_name: "Maya UV"
+  short_description: "Plan seams and verify UV layouts in Maya"
+  default_prompt: "Use $maya-uv to review seam placement, distortion and texel density on the selected mesh."

@@ -11,7 +11,8 @@
 | `src/maya_review/scene.py` | Maya | Scene generation, exact node resolution and edit guards. |
 | `src/maya_review/viewport.py` | Maya | Offscreen JPEG and VP8 WebM playblasts, projections and scoped panel state. |
 | `src/maya_review/images.py` | MCP frontend | Pillow composition of labeled sheets, crops, projected paths and A/B results. |
-| `src/maya_review/{rig,motion,compare}.py` | Maya | Importable Python helpers for bounded inspections and comparisons. |
+| `src/maya_review/{rig,motion,pose,compare}.py` | Maya | Bounded inspections, pose audits and comparisons. |
+| `src/maya_review/{uv_flow,meshquery}.py` | Maya or Python | Mesh snapshots, seam planning and UV diagnostics. Only snapshot collection requires Maya. |
 | `src/maya_review/dependencies.py` | Maya | Plug-level DG traversal, path filtering and evidence of truncation. |
 | `src/maya_review/results.py` | Both | Compatible JSON spill files and bounded local projections and comparisons. |
 

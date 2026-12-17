@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Bundled maya-animation and maya-uv alongside maya-mcp in clones and ZIPs.
+  See [Agent skills](README.md#agent-skills) for optional setup and updates.
+- Added read-only pose checks and MeshQuery-inspired seam planning with
+  optional Blender unwraps and 3D checker previews. No MCP protocol changes.
+
 ## 2.2.0 (2026-12-12)
 
 This release includes the animation review work developed in 2.1. The previous

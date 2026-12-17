@@ -10,6 +10,11 @@ _CONTROL = re.compile(r"(?:^|_)(ctrl|ctl|control)(?:_|$)", re.IGNORECASE)
 _SIDE = re.compile(r"(?<![a-z0-9])(left|right|l|r)(?![a-z0-9])", re.IGNORECASE)
 _OPPOSITE = {"left": "right", "right": "left", "l": "r", "r": "l"}
 _PAIRS = {"control_candidates": "control_pairs", "joints": "joint_pairs"}
+_LIMIT_CHANNELS = (
+    ("tx", "etx", "translateX"), ("ty", "ety", "translateY"), ("tz", "etz", "translateZ"),
+    ("rx", "erx", "rotateX"), ("ry", "ery", "rotateY"), ("rz", "erz", "rotateZ"),
+    ("sx", "esx", "scaleX"), ("sy", "esy", "scaleY"), ("sz", "esz", "scaleZ"),
+)
 
 
 def _peer(path):
@@ -37,6 +42,46 @@ def _axes(cmds, path):
         length = math.hypot(*row)
         axes.append([round(x / length, 5) for x in row] if length else None)
     return {"order": cmds.getAttr(path + ".rotateOrder", asString=True), "world_xyz": axes}
+
+
+def _limits(cmds, path):
+    limits = {}
+    for flag, enable, name in _LIMIT_CHANNELS:
+        enabled = cmds.transformLimits(path, query=True, **{enable: True})
+        if not isinstance(enabled, (list, tuple)) or len(enabled) != 2 or not any(enabled):
+            continue
+        bounds = cmds.transformLimits(path, query=True, **{flag: True})
+        limits[name] = [
+            round(bounds[0], 5) if enabled[0] else None,
+            round(bounds[1], 5) if enabled[1] else None,
+        ]
+    return limits
+
+
+def _attr_limits(cmds, path, attrs):
+    ranges = {}
+    for attr in attrs:
+        low = high = None
+        if cmds.attributeQuery(attr, node=path, minExists=True) is True:
+            low = round(cmds.attributeQuery(attr, node=path, minimum=True)[0], 5)
+        elif cmds.attributeQuery(attr, node=path, softMinExists=True) is True:
+            low = round(cmds.attributeQuery(attr, node=path, softMin=True)[0], 5)
+        if cmds.attributeQuery(attr, node=path, maxExists=True) is True:
+            high = round(cmds.attributeQuery(attr, node=path, maximum=True)[0], 5)
+        elif cmds.attributeQuery(attr, node=path, softMaxExists=True) is True:
+            high = round(cmds.attributeQuery(attr, node=path, softMax=True)[0], 5)
+        if low is not None or high is not None:
+            ranges[attr] = [low, high]
+    return ranges
+
+
+def _nonzero_triple(cmds, plug):
+    value = cmds.getAttr(plug)
+    if isinstance(value, (list, tuple)) and value and isinstance(value[0], (list, tuple)):
+        vec = [round(v, 5) for v in value[0]]
+        if any(abs(v) > 1e-5 for v in vec):
+            return vec
+    return None
 
 
 def _control_evidence(path, markers, tagged):

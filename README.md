@@ -12,7 +12,7 @@ A resident bridge inside each Maya GUI listens on its own token-authenticated lo
 socket and runs scene operations on Maya's main thread. Job status is read locally.
 There is no tool catalog scan, per-call library upload or persistent script scope.
 
-[Update an existing installation](#updating) · [Check versions](#diagnostics) · [Changelog](CHANGELOG.md)
+[Agent skills](#agent-skills) · [Update an existing installation](#updating) · [Check versions](#diagnostics) · [Changelog](CHANGELOG.md)
 
 This is a rewrite of [PatrickPalmer/MayaMCP](https://github.com/PatrickPalmer/MayaMCP):
 the original per-feature tool catalog was replaced by two general tools.
@@ -341,10 +341,56 @@ frame range. There is no automatic upload. Clients without a video reader can re
 the image sheet and individual frames. See the [capture examples and limits](skills/maya-mcp/references/capture.md)
 for multi-camera review, display presets, tracking, crops and contact markers.
 
-## Agent skill
+## Agent skills
 
-[skills/maya-mcp/SKILL.md](skills/maya-mcp/SKILL.md) is an agent skill describing how
-to use the two tools efficiently and safely.
+Every clone and source ZIP includes three optional skills. An agent can read
+the linked instructions directly from the checkout.
+
+| Skill | Use it for |
+| --- | --- |
+| [maya-mcp](skills/maya-mcp/SKILL.md) | Scene queries, guarded edits, pose checks and viewport review |
+| [maya-animation](skills/maya-animation/SKILL.md) | Directing, blocking, refining and critiquing character animation |
+| [maya-uv](skills/maya-uv/SKILL.md) | Planning seams, comparing unwraps and reviewing UV distortion |
+
+The server installer leaves your agent configuration alone. To enable discovery
+in Codex, link the folders from the repository root. Keep the checkout in place.
+The links follow repository updates. If a destination already exists, keep your
+customizations and compare it with the bundled version before switching.
+
+**Windows PowerShell**
+
+```powershell
+$skills = Join-Path $HOME '.agents/skills'
+New-Item -ItemType Directory -Force -Path $skills | Out-Null
+foreach ($name in 'maya-mcp', 'maya-animation', 'maya-uv') {
+    $target = Join-Path $skills $name
+    if (Test-Path -LiteralPath $target) {
+        Write-Warning "Already exists, leaving unchanged: $target"
+        continue
+    }
+    New-Item -ItemType Junction -Path $target -Target (Resolve-Path "skills/$name").Path
+}
+```
+
+**macOS or Linux**
+
+```sh
+mkdir -p "$HOME/.agents/skills"
+for name in maya-mcp maya-animation maya-uv; do
+    target="$HOME/.agents/skills/$name"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        echo "Already exists, leaving unchanged: $target"
+        continue
+    fi
+    ln -s "$PWD/skills/$name" "$target"
+done
+```
+
+Start a new agent session and try `Use $maya-uv to review the selected mesh without editing it.`
+Live work requires the configured Maya bridge. The optional UV solver and
+3D previews run in a separate Blender process (tested with Blender 5.2).
+If you copy the UV skill instead of linking it, set `MAYAMCP_SRC` to the absolute
+path of this checkout's `src` directory in the environment running Blender.
 
 ## Development
 

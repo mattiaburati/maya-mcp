@@ -1,0 +1,4 @@
+interface:
+  display_name: "Maya Animation"
+  short_description: "Plan, animate and critique character performances"
+  default_prompt: "Use $maya-animation to review the current action and identify the weakest beat."
